@@ -2,10 +2,7 @@ use std::{
     fs,
     io::{Read, Write},
     net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex,
-    },
+    sync::{mpsc, Mutex},
     time::Duration,
 };
 
@@ -27,14 +24,34 @@ pub struct EngineInfo {
 #[derive(Default)]
 pub struct EngineState {
     pub info: Mutex<Option<EngineInfo>>,
-    pub child: Mutex<Option<CommandChild>>,
     /// Last spawn failure, surfaced to the UI instead of aborting startup.
     pub error: Mutex<Option<String>>,
-    pub shutting_down: AtomicBool,
+    process: Mutex<ProcessState>,
+}
+
+#[derive(Default)]
+struct ProcessState {
+    generation: u64,
+    running: Option<RunningEngine>,
+    shutting_down: bool,
+}
+
+impl ProcessState {
+    fn is_current(&self, generation: u64) -> bool {
+        !self.shutting_down && self.generation == generation
+    }
+}
+
+struct RunningEngine {
+    child: Option<CommandChild>,
+    exited: mpsc::Receiver<()>,
 }
 
 /// Restart backoff caps at 2^4 = 16s between attempts.
 const MAX_BACKOFF_EXP: u32 = 4;
+// aria2's RPC shutdown waits 3 seconds before it starts writing the session.
+const GRACEFUL_EXIT_TIMEOUT: Duration = Duration::from_secs(8);
+const FORCED_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn pick_free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
@@ -264,14 +281,16 @@ fn ensure_info(app: &AppHandle) -> Result<EngineInfo, String> {
 }
 
 pub fn start(app: &AppHandle) -> Result<(), String> {
-    let result = spawn_engine(app, 0);
+    let state = app.state::<EngineState>();
+    let mut process = state.process.lock().unwrap();
+    let result = spawn_engine(app, &mut process, 0);
     if let Err(error) = &result {
-        *app.state::<EngineState>().error.lock().unwrap() = Some(error.clone());
+        *state.error.lock().unwrap() = Some(error.clone());
     }
     result
 }
 
-fn spawn_engine(app: &AppHandle, attempt: u32) -> Result<(), String> {
+fn spawn_engine(app: &AppHandle, process: &mut ProcessState, attempt: u32) -> Result<(), String> {
     let info = ensure_info(app)?;
     let dir = data_dir(app)?;
     let conf_path = app
@@ -344,11 +363,14 @@ fn spawn_engine(app: &AppHandle, attempt: u32) -> Result<(), String> {
         .spawn()
         .map_err(|e| e.to_string())?;
 
-    {
-        let state = app.state::<EngineState>();
-        *state.child.lock().unwrap() = Some(child);
-        *state.error.lock().unwrap() = None;
-    }
+    let (signal_exit, exited) = mpsc::channel();
+    process.generation += 1;
+    let generation = process.generation;
+    process.running = Some(RunningEngine {
+        child: Some(child),
+        exited,
+    });
+    *app.state::<EngineState>().error.lock().unwrap() = None;
     let _ = app.emit("engine-started", info.clone());
 
     let handle = app.clone();
@@ -359,15 +381,19 @@ fn spawn_engine(app: &AppHandle, attempt: u32) -> Result<(), String> {
                     print!("[aria2] {}", String::from_utf8_lossy(&line));
                 }
                 CommandEvent::Terminated(payload) => {
+                    // Signal before taking the lock: a deliberate stop may be waiting here.
+                    let _ = signal_exit.send(());
                     let state = handle.state::<EngineState>();
-                    if state.shutting_down.load(Ordering::SeqCst) {
+                    let mut process = state.process.lock().unwrap();
+                    if !process.is_current(generation) {
                         break;
                     }
+                    process.running = None;
                     let reason = format!("aria2 exited unexpectedly (code {:?})", payload.code);
                     eprintln!("[aria2] {reason}");
                     *state.error.lock().unwrap() = Some(reason.clone());
                     let _ = handle.emit("engine-down", reason);
-                    schedule_restart(handle.clone(), attempt);
+                    schedule_restart(handle.clone(), generation, attempt);
                     break;
                 }
                 _ => {}
@@ -378,53 +404,76 @@ fn spawn_engine(app: &AppHandle, attempt: u32) -> Result<(), String> {
     Ok(())
 }
 
-fn schedule_restart(app: AppHandle, attempt: u32) {
+fn schedule_restart(app: AppHandle, generation: u64, attempt: u32) {
     let delay = Duration::from_secs(1 << attempt.min(MAX_BACKOFF_EXP));
     std::thread::spawn(move || {
         std::thread::sleep(delay);
-        if app
-            .state::<EngineState>()
-            .shutting_down
-            .load(Ordering::SeqCst)
-        {
+        let state = app.state::<EngineState>();
+        let mut process = state.process.lock().unwrap();
+        if !process.is_current(generation) {
             return;
         }
-        if let Err(error) = spawn_engine(&app, attempt + 1) {
+        if let Err(error) = spawn_engine(&app, &mut process, attempt + 1) {
             eprintln!("[aria2] restart failed: {error}");
-            *app.state::<EngineState>().error.lock().unwrap() = Some(error.clone());
+            *state.error.lock().unwrap() = Some(error.clone());
             let _ = app.emit("engine-down", error);
-            schedule_restart(app, attempt + 1);
+            schedule_restart(app.clone(), generation, attempt + 1);
         }
     });
 }
 
-/// Stop the current process and immediately bring a fresh one up.
+/// Save the session and replace the current process after it has exited.
 pub fn restart(app: &AppHandle) -> Result<(), String> {
-    kill_current(app);
-    std::thread::sleep(Duration::from_millis(300));
-    spawn_engine(app, 0)
+    let state = app.state::<EngineState>();
+    let mut process = state.process.lock().unwrap();
+    if process.shutting_down {
+        return Err("Motrix is shutting down".into());
+    }
+    // Invalidate the old exit event and any pending automatic retry.
+    process.generation += 1;
+    stop_engine(&state, &mut process)?;
+    let result = spawn_engine(app, &mut process, 0);
+    if let Err(error) = &result {
+        *state.error.lock().unwrap() = Some(error.clone());
+        schedule_restart(app.clone(), process.generation, 0);
+    }
+    result
 }
 
 /// Ask aria2 to shut down gracefully (saves the session), then kill as fallback.
 pub fn shutdown(app: &AppHandle) {
-    app.state::<crate::upnp::UpnpState>().stop();
-
     let state = app.state::<EngineState>();
-    state.shutting_down.store(true, Ordering::SeqCst);
-
-    let info = state.info.lock().unwrap().clone();
-    if let Some(info) = info {
-        rpc_shutdown(info.rpc_port, &info.rpc_secret);
-        std::thread::sleep(Duration::from_millis(500));
+    let mut process = state.process.lock().unwrap();
+    process.shutting_down = true;
+    app.state::<crate::upnp::UpnpState>().stop();
+    if let Err(error) = stop_engine(&state, &mut process) {
+        eprintln!("[aria2] {error}");
     }
-    kill_current(app);
 }
 
-fn kill_current(app: &AppHandle) {
-    let child = app.state::<EngineState>().child.lock().unwrap().take();
-    if let Some(child) = child {
-        let _ = child.kill();
+fn stop_engine(state: &EngineState, process: &mut ProcessState) -> Result<(), String> {
+    let Some(running) = &mut process.running else {
+        return Ok(());
+    };
+    if running.child.is_some() {
+        if let Some(info) = state.info.lock().unwrap().as_ref() {
+            rpc_shutdown(info.rpc_port, &info.rpc_secret);
+        }
+        if running.exited.recv_timeout(GRACEFUL_EXIT_TIMEOUT).is_ok() {
+            process.running = None;
+            return Ok(());
+        }
+        if let Some(child) = running.child.take() {
+            eprintln!("[aria2] graceful stop timed out, terminating the sidecar");
+            let _ = child.kill();
+        }
     }
+    running
+        .exited
+        .recv_timeout(FORCED_EXIT_TIMEOUT)
+        .map_err(|_| "Could not confirm that aria2 stopped".to_string())?;
+    process.running = None;
+    Ok(())
 }
 
 #[cfg(test)]

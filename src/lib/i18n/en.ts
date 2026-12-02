@@ -72,7 +72,7 @@ export const en: Record<TranslationKey, string> = {
   "empty.stopped": "No finished or stopped tasks",
   "empty.noMatch": "No matching tasks",
   "empty.filterHint": "No tasks match these filters in this category. Try another status or keyword.",
-  "empty.hint": "Use “New task”, or drop a .torrent file onto the window",
+  "empty.hint": "You can also drop a .torrent file here",
 
   "engine.connected": "Engine connected",
   "engine.requestTimeout":
@@ -224,12 +224,12 @@ export const en: Record<TranslationKey, string> = {
   "prefs.upnpHint": "Ask the router to forward the BitTorrent port",
   "prefs.rpcPort": "Fixed RPC port",
   "prefs.rpcPortHint":
-    "0 picks a random port (safer). A fixed port also persists the secret for browser extensions",
+    "0 picks a random port. A fixed port keeps the same secret. Changes take effect after quitting and reopening Motrix.",
   "prefs.rpcAddress": "Current RPC address",
   "prefs.rpcAddressHint": "Click to copy for AriaNg and similar clients",
   "prefs.rpcCopied": "RPC address and secret copied",
   "prefs.restartEngine": "Restart download engine",
-  "prefs.restartEngineHint": "Apply port changes",
+  "prefs.restartEngineHint": "Apply BitTorrent port and UPnP changes",
   "prefs.restartNow": "Restart now",
   "prefs.autostart": "Launch at login",
   "prefs.notify": "Notify when a download finishes",

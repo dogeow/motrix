@@ -23,8 +23,10 @@ fn get_engine_info(state: tauri::State<engine::EngineState>) -> Result<engine::E
 }
 
 #[tauri::command]
-fn restart_engine(app: tauri::AppHandle) -> Result<(), String> {
-    engine::restart(&app)
+async fn restart_engine(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || engine::restart(&app))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -265,28 +267,16 @@ pub fn run() {
                 eprintln!("[aria2] failed to start: {error}");
             }
 
-            #[cfg(desktop)]
+            #[cfg(all(desktop, debug_assertions))]
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
-                let deep_link = app.deep_link();
                 // Dev builds register the schemes at runtime; packaged builds
                 // get them from the bundle configuration.
-                #[cfg(debug_assertions)]
-                let _ = deep_link.register_all();
-
-                if let Ok(Some(urls)) = deep_link.get_current() {
-                    let targets = links::filter_targets(urls.iter().map(|url| url.to_string()));
-                    links::dispatch(handle, targets);
-                }
-
-                let link_handle = handle.clone();
-                deep_link.on_open_url(move |event| {
-                    let targets =
-                        links::filter_targets(event.urls().iter().map(|url| url.to_string()));
-                    links::dispatch(&link_handle, targets);
-                });
+                let _ = app.deep_link().register_all();
             }
 
+            // The plugin also derives events from these arguments and macOS's
+            // Opened event. Read each native source directly to avoid duplicates.
             links::dispatch(handle, links::filter_targets(std::env::args().skip(1)));
             Ok(())
         })

@@ -63,7 +63,11 @@ export function TaskList({
       className="min-h-0 flex-1 bg-muted/15"
       aria-busy={loading}
       viewportRef={viewportRef}
-      viewportProps={{ tabIndex: 0, "aria-label": t("task.list") }}
+      viewportProps={{
+        tabIndex: 0,
+        "aria-label": t("task.list"),
+        className: tasks.length === 0 ? "[&>div]:h-full" : undefined,
+      }}
     >
       {initError ? (
         <EmptyState
@@ -117,7 +121,7 @@ export function TaskList({
               ? t("empty.searchHint", { query: query.trim() })
               : filtered
                 ? t("empty.filterHint")
-              : category === "all" || category === "active"
+              : category === "all"
                 ? t("empty.hint")
                 : undefined
           }
@@ -126,8 +130,8 @@ export function TaskList({
               <Button variant="outline" size="sm" onClick={onClearSearch}>
                 {t("toolbar.clearFilters")}
               </Button>
-            ) : category === "all" || category === "active" ? (
-              <Button size="sm" onClick={onAddTask}>
+            ) : category === "all" ? (
+              <Button variant="outline" size="sm" onClick={onAddTask}>
                 <Plus className="size-4" />
                 {t("toolbar.addTask")}
               </Button>
@@ -225,15 +229,15 @@ function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center gap-3 px-6 py-20 text-center">
-      <div className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
+    <div className="flex min-h-full flex-col items-center justify-center gap-3 px-6 pt-8 pb-16 text-center">
+      <div className="flex size-12 items-center justify-center rounded-2xl bg-muted/65 text-muted-foreground">
         {icon}
       </div>
       <p className="text-sm font-medium" role="status">
         {title}
       </p>
       {detail && (
-        <p className="max-w-md break-all text-xs leading-relaxed text-muted-foreground">
+        <p className="max-w-md wrap-anywhere text-xs leading-relaxed text-muted-foreground">
           {detail}
         </p>
       )}

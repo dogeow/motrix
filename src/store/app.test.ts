@@ -83,6 +83,20 @@ async function setup() {
 }
 
 describe("task list refresh", () => {
+  it("publishes one task when it completes between queue reads", async () => {
+    const store = await setup();
+    call.mockImplementation(async (method: string) => {
+      if (method === "tellActive") return [task("finishing", "active")];
+      if (method === "tellStopped") return [task("finishing", "complete")];
+      return method === "getGlobalStat" ? { ...globalStat } : [];
+    });
+
+    await store.getState().refresh();
+    expect(store.getState().tasks).toEqual([task("finishing", "complete")]);
+    await store.getState().refresh();
+    expect(store.getState().tasks).toHaveLength(1);
+  });
+
   it("does not notify subscribers for an unchanged polling snapshot", async () => {
     const store = await setup();
     call.mockImplementation(async (method: string) => {

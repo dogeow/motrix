@@ -69,7 +69,7 @@ export const zhCN = {
   "empty.stopped": "没有已完成或已停止的任务",
   "empty.noMatch": "没有匹配的任务",
   "empty.filterHint": "当前分类中没有符合筛选条件的任务，试试其他状态或关键词",
-  "empty.hint": "点击右上角「新建任务」，或把 .torrent 文件拖进窗口",
+  "empty.hint": "也可以直接拖入 .torrent 文件",
 
   "engine.connected": "引擎已连接",
   "engine.requestTimeout": "下载引擎响应超时，请检查任务状态后重试",
@@ -215,12 +215,12 @@ export const zhCN = {
   "prefs.upnpHint": "让路由器把 BT 端口转发进来，提升连通性",
   "prefs.rpcPort": "固定 RPC 端口",
   "prefs.rpcPortHint":
-    "填 0 为随机端口（更安全）。固定后密钥也会持久化，供浏览器扩展连接",
+    "填 0 使用随机端口，固定端口会保留密钥。退出并重新打开 Motrix 后生效。",
   "prefs.rpcAddress": "当前 RPC 地址",
   "prefs.rpcAddressHint": "点击复制，可填入 AriaNg 等客户端",
   "prefs.rpcCopied": "RPC 地址和密钥已复制",
   "prefs.restartEngine": "重启下载引擎",
-  "prefs.restartEngineHint": "应用端口相关改动",
+  "prefs.restartEngineHint": "应用 BT 端口和 UPnP 改动",
   "prefs.restartNow": "立即重启",
   "prefs.autostart": "开机时启动",
   "prefs.notify": "下载完成时通知",

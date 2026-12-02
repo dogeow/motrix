@@ -108,17 +108,18 @@ export function stabilizeTaskOrder(
   incoming: readonly Aria2Task[],
   previous: readonly Aria2Task[]
 ): Aria2Task[] {
-  if (previous.length === 0) return [...incoming].reverse();
-
+  // A task can move queues between the list RPCs. Use the last snapshot for
+  // each GID so the same task never appears twice in selection or rendering.
   const byGid = new Map(incoming.map((task) => [task.gid, task]));
-  const previousGids = new Set(previous.map((task) => task.gid));
-  const added = incoming.filter((task) => !previousGids.has(task.gid)).reverse();
-  const existing = previous.flatMap((task) => {
-    const current = byGid.get(task.gid);
-    return current ? [current] : [];
-  });
+  const existing: Aria2Task[] = [];
+  for (const { gid } of previous) {
+    const current = byGid.get(gid);
+    if (!current) continue;
+    existing.push(current);
+    byGid.delete(gid);
+  }
 
-  return [...added, ...existing];
+  return [...Array.from(byGid.values()).reverse(), ...existing];
 }
 
 function progress(task: Aria2Task): number {
